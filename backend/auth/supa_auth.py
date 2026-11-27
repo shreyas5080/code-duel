@@ -1,0 +1,275 @@
+
+import os
+from pathlib import Path
+from typing import Any
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field, field_validator
+
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
+ACCESS_COOKIE = "code_duel_access"
+REFRESH_COOKIE = "code_duel_refresh"
+COOKIE_SECURE = os.getenv("AUTH_COOKIE_SECURE", "true").lower() == "true"
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+class AuthCredentials(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def trim_email(cls, value: str) -> str:
+        email = value.strip()
+        if not email:
+            raise ValueError("Email is required.")
+        return email
+
+
+class SignupCredentials(AuthCredentials):
+    username: str | None = Field(default=None, min_length=1, max_length=32)
+
+    @field_validator("username")
+    @classmethod
+    def trim_username(cls, value: str | None) -> str | None:
+        return value.strip() if value else None
+
+
+async def supabase_auth_request(
+    endpoint: str,
+    *,
+    body: dict[str, Any] | None = None,
+    access_token: str | None = None,
+    method: str = "POST",
+) -> dict[str, Any]:
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured on the API.",
+        )
+
+    headers = {"apikey": SUPABASE_ANON_KEY}
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.request(
+                method,
+                f"{SUPABASE_URL}/auth/v1/{endpoint}",
+                json=body,
+                headers=headers,
+            )
+    except httpx.RequestError as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Authentication service is temporarily unavailable.",
+        ) from error
+
+    if response.is_error:
+        try:
+            error_body = response.json()
+        except ValueError:
+            error_body = {}
+        if not isinstance(error_body, dict):
+            error_body = {}
+        detail = (
+            error_body.get("msg")
+            or error_body.get("message")
+            or error_body.get("error_description")
+            or "Authentication request failed."
+        )
+        status_code = response.status_code if response.status_code < 500 else 502
+        raise HTTPException(status_code=status_code, detail=detail)
+
+    if not response.content:
+        return {}
+
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Authentication service returned an invalid response.",
+        ) from error
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=502,
+            detail="Authentication service returned an invalid response.",
+        )
+    return payload
+
+
+def set_session_cookies(response: Response, session: dict[str, Any]) -> None:
+    access_token = session.get("access_token")
+    refresh_token = session.get("refresh_token")
+    if not isinstance(access_token, str) or not access_token or not isinstance(refresh_token, str) or not refresh_token:
+        raise HTTPException(
+            status_code=502,
+            detail="Authentication service did not return a complete session.",
+        )
+
+    try:
+        access_max_age = int(session.get("expires_in", 3600))
+    except (TypeError, ValueError):
+        access_max_age = 3600
+
+    cookie_options = {
+        "httponly": True,
+        "secure": COOKIE_SECURE,
+        "samesite": "lax",
+        "path": "/",
+    }
+    response.set_cookie(
+        ACCESS_COOKIE,
+        access_token,
+        max_age=max(60, access_max_age),
+        **cookie_options,
+    )
+    response.set_cookie(
+        REFRESH_COOKIE,
+        refresh_token,
+        max_age=60 * 60 * 24 * 30,
+        **cookie_options,
+    )
+
+
+def clear_session_cookies(response: Response) -> None:
+    response.delete_cookie(ACCESS_COOKIE, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax")
+    response.delete_cookie(REFRESH_COOKIE, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax")
+
+
+def response_user(payload: dict[str, Any]) -> dict[str, Any]:
+    user = payload.get("user", payload)
+    if not isinstance(user, dict):
+        raise HTTPException(
+            status_code=502,
+            detail="Authentication service returned an invalid user.",
+        )
+    return {
+        "id": user.get("id"),
+        "email": user.get("email"),
+        "user_metadata": user.get("user_metadata") or {},
+    }
+
+
+@router.post("/signup")
+async def signup(credentials: SignupCredentials, response: Response) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "email": credentials.email,
+        "password": credentials.password,
+    }
+    if credentials.username:
+        body["data"] = {"username": credentials.username}
+
+    payload = await supabase_auth_request("signup", body=body)
+    session = payload.get("session")
+    if not isinstance(session, dict):
+        session = payload
+    has_session = bool(session.get("access_token") and session.get("refresh_token"))
+    if has_session:
+        set_session_cookies(response, session)
+
+    return {
+        "user": response_user(payload),
+        "email_confirmation_required": not has_session,
+    }
+
+
+@router.post("/login")
+async def login(credentials: AuthCredentials, response: Response) -> dict[str, Any]:
+    payload = await supabase_auth_request(
+        "token?grant_type=password",
+        body={"email": credentials.email, "password": credentials.password},
+    )
+    set_session_cookies(response, payload)
+    return {"user": response_user(payload)}
+
+
+@router.get("/me")
+async def current_user(request: Request, response: Response) -> dict[str, Any]:
+    access_token = request.cookies.get(ACCESS_COOKIE)
+    refresh_token = request.cookies.get(REFRESH_COOKIE)
+    if not access_token and not refresh_token:
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+
+    if access_token:
+        try:
+            user_payload = await supabase_auth_request(
+                "user",
+                access_token=access_token,
+                method="GET",
+            )
+            return {"user": response_user(user_payload)}
+        except HTTPException as error:
+            if error.status_code != 401:
+                raise
+            if not refresh_token:
+                clear_session_cookies(response)
+                response.status_code = 401
+                return {"detail": "Not authenticated."}
+
+    try:
+        refreshed = await supabase_auth_request(
+            "token?grant_type=refresh_token",
+            body={"refresh_token": refresh_token},
+        )
+    except HTTPException as error:
+        if error.status_code not in (400, 401):
+            raise
+        clear_session_cookies(response)
+        response.status_code = 401
+        return {"detail": "Not authenticated."}
+
+    set_session_cookies(response, refreshed)
+    return {"user": response_user(refreshed)}
+
+
+@router.post("/logout", status_code=204)
+async def logout(request: Request, response: Response) -> Response:
+    access_token = request.cookies.get(ACCESS_COOKIE)
+    refresh_token = request.cookies.get(REFRESH_COOKIE)
+    if access_token:
+        try:
+            await supabase_auth_request(
+                "logout",
+                access_token=access_token,
+                method="POST",
+            )
+        except HTTPException as error:
+            if error.status_code not in (401, 403):
+                raise
+            access_token = None
+
+    if not access_token and refresh_token:
+        try:
+            session = await supabase_auth_request(
+                "token?grant_type=refresh_token",
+                body={"refresh_token": refresh_token},
+            )
+        except HTTPException as error:
+            if error.status_code not in (400, 401):
+                raise
+        else:
+            refreshed_access_token = session.get("access_token")
+            if isinstance(refreshed_access_token, str) and refreshed_access_token:
+                try:
+                    await supabase_auth_request(
+                        "logout",
+                        access_token=refreshed_access_token,
+                        method="POST",
+                    )
+                except HTTPException as error:
+                    if error.status_code not in (401, 403):
+                        raise
+
+    clear_session_cookies(response)
+    response.status_code = 204
+    return response
