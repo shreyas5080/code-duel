@@ -951,10 +951,39 @@ a:focus-visible {
   background: var(--surface);
 }
 
+.github-auth-button {
+  width: 100%;
+  min-height: 38px;
+  gap: 9px;
+  margin-top: 15px;
+}
+
+.github-auth-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 15px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+  content: '';
+}
+
 .auth-form {
   display: grid;
   gap: 15px;
-  margin-top: 21px;
+  margin-top: 15px;
 }
 
 .auth-field {

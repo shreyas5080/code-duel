@@ -1,5 +1,9 @@
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
 
+export function startGithubOAuth() {
+  window.location.assign(`${apiBaseUrl}/api/auth/github/login`)
+}
+
 async function authRequest(path, options = {}) {
   const response = await fetch(`${apiBaseUrl}/api/auth${path}`, {
     ...options,
