@@ -1,41 +1,126 @@
-# Code Duel Arena
+<p align="center">
+  <img src="frontend/public/favicon.svg" alt="Code Duel logo" width="72" height="72">
+</p>
 
-## Title & Tagline
+<h1 align="center">Code Duel Arena</h1>
 
-**The greatest programmer wasn't born, they were made.**
+<p align="center"><strong>The greatest programmer wasn't born, they were made.</strong></p>
 
-A React and FastAPI prototype for a 1v1 Elo competitive programming platform, designed around 30-minute duels and tie-breaks in this order: correctness, execution/I/O time, then submission timestamp.
+<p align="center">
+  A prototype for head-to-head competitive programming: solve the same problem in a 30-minute duel, with correctness, execution/I/O time, and submission timestamp as the intended tie-break order.
+</p>
 
-## Core Mechanics
+<p align="center">
+  <a href="https://react.dev/"><img alt="React" src="https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white"></a>
+  <a href="https://vite.dev/"><img alt="Vite" src="https://img.shields.io/badge/Vite-8-646cff?logo=vite&logoColor=white"></a>
+  <a href="https://fastapi.tiangolo.com/"><img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white"></a>
+  <a href="https://www.python.org/"><img alt="Python" src="https://img.shields.io/badge/Python-3-3776ab?logo=python&logoColor=white"></a>
+  <a href="https://supabase.com/"><img alt="Supabase" src="https://img.shields.io/badge/Supabase-Auth%20integration-3ecf8e?logo=supabase&logoColor=white"></a>
+  <a href="https://www.postgresql.org/"><img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-SQLAlchemy%20URL-4169e1?logo=postgresql&logoColor=white"></a>
+  <a href="https://microsoft.github.io/monaco-editor/"><img alt="Monaco Editor" src="https://img.shields.io/badge/Monaco-Editor-007acc?logo=visualstudiocode&logoColor=white"></a>
+</p>
 
-- The arena UI has a 30-minute countdown. The queue action is currently a placeholder; **Preview Arena** opens a local demo match.
-- The result preview shows the intended tie-break order: correctness, execution/I/O time, and submission timestamp. No submissions are evaluated yet.
-- The lobby displays the Elo ladder: `Conditioned Player` (<600), `Newbie` (600+), `Class C` (800+), `Class B` (1000+), `Class A` (1200+), `Expert` (1500+), `Candidate Master` (1900+), `Master` (2100+), `International Master` (2300+), `Grandmaster` (2500+), `International Grandmaster` (2800+), and `Overlord` (3000+, custom title).
-- The UI lists `Emperor Slayer`, `King Slayer`, `Underdog Legend`, and `Perfect Programmer`. Achievement conditions are defined in `backend/elo.py`; match-based unlocking is not connected.
+---
 
-## Tech Stack & Architecture
+## Contents
 
-- **Frontend:** React 19, Vite, and `@monaco-editor/react`. Styling uses CSS; Tailwind CSS is not installed.
-- **Backend:** FastAPI and Uvicorn. The app currently exposes HTTP authentication routes; it has no WebSocket endpoint.
-- **Auth / database:** FastAPI proxies signup, login, session lookup, and logout requests to Supabase Auth. Supabase PostgreSQL access is not implemented. SQLAlchemy and `psycopg2-binary` are listed dependencies, but there is no database module or configured database connection.
-- **Queue / state:** Redis is listed in `backend/requirements.txt`, but no queue or Redis integration is implemented.
-- **Code execution:** There is no OnlineCompiler.io integration. The arena's sample-run action displays a placeholder message.
+- [Project status](#project-status)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Technology](#technology)
+- [Repository layout](#repository-layout)
+- [Getting started](#getting-started)
+- [Configuration](#configuration)
+- [Authentication API](#authentication-api)
+- [Development and validation](#development-and-validation)
+- [Security notes](#security-notes)
+- [Roadmap](#roadmap)
 
-## Project Structure
+## Project status
+
+Code Duel Arena is an early-stage prototype. The lobby, auth screens, Monaco-based demo arena, and result preview are implemented. The matchmaking, live duel, code judging, and persistent player/match systems are not connected yet.
+
+The status labels in this README distinguish implemented application behavior from UI previews, helper functions, and infrastructure that is only configured or listed as a dependency.
+
+## Features
+
+### Implemented
+
+- Dark React lobby with C++ 20 / Python 3.14 selection, Elo ladder, and badge names.
+- Monaco Editor arena preview with starter code, a local 30-minute countdown, sample problem, and result modal.
+- FastAPI endpoints that proxy email signup/login/session/logout to Supabase Auth.
+- GitHub sign-in via Supabase Auth OAuth, with PKCE and HttpOnly session cookies.
+- Elo rank, rating-change, and achievement helper functions in `backend/services/elo.py`.
+
+### UI/demo only
+
+- The queue button changes to a searching state but does not contact a queue service.
+- The arena uses static sample problem/opponent details. Its sample-run action displays a placeholder; submitting opens a preview result.
+- Elo, match outcome, tie-break order, and badge display in the result view are examples, not evaluated match data.
+
+### Not implemented
+
+- Matchmaking, WebSocket match rooms, real-time opponent status, and server-authoritative timers.
+- Code compilation/execution, test-case evaluation, and measured execution or I/O time.
+- Database models, migrations, player profiles, persisted ratings, and match history. A SQLAlchemy engine is defined in a module that is not imported by the API; the model file is empty and routes do not perform database operations.
+- Redis queue/state integration. Redis is a backend dependency only.
+
+## Architecture
+
+```text
+Browser (React + Vite)
+  ├── Email/password ──> FastAPI /api/auth/* ──> Supabase Auth
+  └── GitHub sign-in ──> FastAPI OAuth start/callback ──> Supabase Auth
+                               └── HttpOnly access/refresh cookies
+
+SQLAlchemy engine setup exists in `backend/database/session.py`, but the API does
+not import it or read/write PostgreSQL data.
+```
+
+### Request flow
+
+1. The frontend sends email/password requests to FastAPI with browser credentials enabled.
+2. FastAPI forwards auth requests to Supabase Auth using the project's anon/publishable key.
+3. OAuth uses a backend-generated PKCE verifier stored in a short-lived HttpOnly cookie. The callback exchanges the code with Supabase Auth and sets the normal session cookies.
+4. `GET /api/auth/me` validates the access token and can refresh the session from the refresh-token cookie.
+
+## Technology
+
+| Area | Technology | Current use |
+| --- | --- | --- |
+| UI | React 19 | Lobby, auth, arena, and result views |
+| Frontend tooling | Vite 8 | Development server and production build |
+| Editor | `@monaco-editor/react` | In-browser editor in the demo arena |
+| API | FastAPI, Uvicorn | HTTP API and authentication proxy |
+| Auth | Supabase Auth | Email/password and GitHub OAuth provider |
+| Database configuration | SQLAlchemy, PostgreSQL driver | An engine is defined in `backend/database/session.py`; it is not imported by the API and persistence is not wired |
+| Additional backend dependencies | Redis, Alembic | Listed in `backend/requirements.txt`; queue integration and migrations are not implemented |
+| Styling | CSS | Project styles in `frontend/src/index.css` and `frontend/src/App.css` |
+
+Tailwind CSS and OnlineCompiler.io are not installed or integrated.
+
+## Repository layout
 
 ```text
 .
 ├── .env.example
+├── .gitignore
+├── README.md
 ├── backend/
 │   ├── auth/
 │   │   ├── github_oauth.py
 │   │   └── supa_auth.py
-│   ├── elo.py
+│   ├── core/
+│   │   └── config.py
+│   ├── database/
+│   │   ├── model.py
+│   │   └── session.py
+│   ├── services/
+│   │   └── elo.py
 │   ├── main.py
 │   └── requirements.txt
 └── frontend/
     ├── .env.example
-    ├── .gitignore
     ├── eslint.config.js
     ├── index.html
     ├── package.json
@@ -65,66 +150,120 @@ A React and FastAPI prototype for a 1v1 Elo competitive programming platform, de
     │   ├── App.jsx
     │   ├── index.css
     │   └── main.jsx
-    ├── vite.config.js
-    └── README.md
+    └── vite.config.js
 ```
 
-Generated files such as `.venv`, `node_modules`, `dist`, and `__pycache__` are omitted.
+Generated files such as virtual environments, `node_modules`, build output, and Python cache directories are excluded.
 
-## Local Setup
+## Getting started
 
-Requirements: Python 3.10 or later and Node.js/npm.
+### Prerequisites
 
-1. From the repository root, copy the environment templates:
+- Python 3.10 or later.
+- Node.js and npm.
+- A Supabase project for auth. A `DATABASE_URL` value is required by backend settings, but the API does not currently connect to the database.
 
-   ```powershell
-   Copy-Item .env.example .env
-   Copy-Item frontend\.env.example frontend\.env
-   ```
+### 1. Configure environment variables
 
-2. Edit the root `.env` and set your Supabase project URL and anon/publishable key:
+From the repository root, copy the example files:
 
-   ```env
-   SUPABASE_URL=https://your-project.supabase.co
-   SUPABASE_ANON_KEY=your-supabase-anon-or-publishable-key
-   AUTH_COOKIE_SECURE=false
-   FRONTEND_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-   AUTH_CALLBACK_URL=http://localhost:8000/api/auth/github/callback
-   AUTH_FRONTEND_URL=http://localhost:5173
-   ```
+```powershell
+Copy-Item .env.example .env
+Copy-Item frontend\.env.example frontend\.env
+```
 
-   Do not use a Supabase service-role key. For local development, keep `AUTH_COOKIE_SECURE=false`; enable secure cookies in HTTPS deployments and set `FRONTEND_ORIGINS` to the deployed frontend origin.
+Edit `.env` and set the real Supabase URL/key, PostgreSQL connection string, and a generated `SECRET_KEY`. See [Configuration](#configuration).
 
-   To enable GitHub sign-in, enable the GitHub provider in Supabase Auth and configure its GitHub OAuth app with the callback URL shown by Supabase. Add the `AUTH_CALLBACK_URL` value to Supabase's allowed redirect URLs. Update both OAuth URL settings for the deployed API and frontend.
+### 2. Install and start the API
 
-3. In a terminal at the repository root, install the backend requirements and start FastAPI:
+Run these commands from the repository root:
 
-   ```powershell
-   python -m pip install -r backend\requirements.txt
-   python -m uvicorn main:app --app-dir backend --reload
-   ```
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r backend\requirements.txt
+python -m uvicorn main:app --app-dir backend --reload
+```
 
-   `backend/database.py` does not exist, and there is no database initialization step in the current backend.
+The API listens on `http://127.0.0.1:8000`. Interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
 
-4. In a second terminal, install and start the frontend:
+### 3. Install and start the frontend
 
-   ```powershell
-   Set-Location frontend
-   npm install
-   npm run dev
-   ```
+In another terminal:
 
-   `frontend/.env.example` sets `VITE_API_BASE_URL=http://localhost:8000`. The Vite dev server also proxies `/api` to `http://127.0.0.1:8000` when the API base URL is empty.
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
 
-## Current Status / Roadmap
+Open the URL printed by Vite (by default, `http://localhost:5173`). The frontend's example `VITE_API_BASE_URL` points to `http://localhost:8000`.
 
-- [x] React lobby, language selector, rank/badge display, arena editor, countdown, and result preview.
-- [x] Supabase Auth routes: `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`, `GET /api/auth/github/login`, and `GET /api/auth/github/callback`.
-- [x] GitHub OAuth through Supabase Auth using PKCE and HttpOnly session cookies.
-- [x] HttpOnly access and refresh cookies handled by the FastAPI auth module.
-- [x] Elo rank, rating-change, and achievement helper functions in `backend/elo.py`.
-- [ ] Connect the lobby to a matchmaking queue.
-- [ ] Implement live duel state and opponent updates over WebSockets.
-- [ ] Add PostgreSQL models, database configuration, and persistence.
-- [ ] Integrate code execution and correctness / execution-time evaluation.
-- [ ] Apply Elo changes, persist match results, and unlock badges from evaluated matches.
+## Configuration
+
+The backend settings are loaded from the repository-root `.env` by `backend/core/config.py`. The `Settings` model currently requires `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `SECRET_KEY` at startup. `DATABASE_URL` is validated as a setting, but the database engine module is not imported by the API startup path.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | SQLAlchemy PostgreSQL connection URL. Example format is in `.env.example`; URL-encode special characters in credentials. |
+| `SUPABASE_URL` | Yes | Supabase project URL used by the auth proxy. |
+| `SUPABASE_ANON_KEY` | Yes | Supabase anon/publishable key used by the auth proxy. Never put a service-role key here. |
+| `SECRET_KEY` | Yes | Required by current settings. Generate a unique local/deployment value; do not commit it. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Yes by current settings | Required by settings initialization. The active GitHub sign-in endpoints delegate provider auth to Supabase; these values are not used by the registered auth router. |
+| `AUTH_COOKIE_SECURE` | No | Set `false` for local HTTP; set `true` behind HTTPS. Defaults to secure cookies. |
+| `FRONTEND_ORIGINS` | No | Comma-separated CORS origins allowed to send credentialed requests. |
+| `AUTH_CALLBACK_URL` | No | Backend callback URL registered as an allowed Supabase redirect. |
+| `AUTH_FRONTEND_URL` | No | Frontend URL used after OAuth callback. |
+| `VITE_API_BASE_URL` | Frontend | API origin used by browser requests. The example uses `http://localhost:8000`. |
+
+`SUPABASE_SERVICE_ROLE_KEY` and `GITHUB_REDIRECT_URI` are present in the settings model but are not used by the registered auth routes. Keep service-role credentials out of browser configuration and source control.
+
+### GitHub provider setup
+
+1. Enable the GitHub provider in Supabase Auth and configure it with a GitHub OAuth application.
+2. Use the callback URL provided by Supabase as the GitHub OAuth app's authorization callback.
+3. Add the value of `AUTH_CALLBACK_URL` to Supabase's allowed redirect URLs.
+4. For deployment, use HTTPS and set `AUTH_CALLBACK_URL`, `AUTH_FRONTEND_URL`, `FRONTEND_ORIGINS`, and `AUTH_COOKIE_SECURE` for the deployed origins.
+
+## Authentication API
+
+All routes are registered under `/api/auth`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/auth/signup` | Create an email/password account; accepts `email`, `password`, and optional `username`. |
+| `POST` | `/api/auth/login` | Sign in with `email` and `password`. |
+| `GET` | `/api/auth/me` | Return the current user or refresh an expired access token. |
+| `POST` | `/api/auth/logout` | Revoke the Supabase session and clear cookies; returns `204` on success. |
+| `GET` | `/api/auth/github/login` | Start Supabase GitHub OAuth using PKCE. |
+| `GET` | `/api/auth/github/callback` | Exchange the OAuth code, set session cookies, and redirect to the frontend. |
+
+The browser uses `credentials: "include"`. Access and refresh tokens are stored in HttpOnly cookies rather than returned to frontend JavaScript.
+
+## Development and validation
+
+Run frontend checks from `frontend/`:
+
+```powershell
+npm run lint
+npm run build
+```
+
+The frontend package currently defines lint, build, dev, and preview scripts; it does not define a test script. No backend automated test suite is currently present.
+
+## Security notes
+
+- Never commit `.env`, provider secrets, database credentials, access tokens, or refresh tokens.
+- Use a Supabase anon/publishable key for this proxy; do not expose the Supabase service-role key.
+- Use `AUTH_COOKIE_SECURE=true` in HTTPS environments.
+- Restrict `FRONTEND_ORIGINS` and Supabase redirect URLs to the actual deployment origins.
+- The provided SQLAlchemy engine setup is not a substitute for database migrations, schema constraints, or persistence logic.
+
+## Roadmap
+
+- [ ] Implement a real matchmaking queue and opponent matching.
+- [ ] Add WebSocket match rooms and authoritative duel lifecycle/timing.
+- [ ] Add persistent player/problem/match models and migrations.
+- [ ] Connect submissions to a sandboxed code execution and judging service.
+- [ ] Calculate results, Elo changes, and achievements from evaluated matches.
+- [ ] Add automated backend tests and frontend behavior tests.

@@ -67,7 +67,6 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
     if not username:
         raise HTTPException(status_code=400, detail="Failed to fetch GitHub username")
 
-    # Find or create player profile in Supabase PostgreSQL via SQLAlchemy
     profile = db.query(Profile).filter(Profile.username == username).first()
     if not profile:
         profile = Profile(
