@@ -8,14 +8,17 @@ import LobbyView from './features/lobby/LobbyView.jsx'
 import './App.css'
 
 function App() {
-  const [view, setView] = useState('lobby')
+  const [initialOAuthError] = useState(
+    () => new URLSearchParams(window.location.search).get('oauth_error'),
+  )
+  const [view, setView] = useState(initialOAuthError ? 'auth' : 'lobby')
   const [authMode, setAuthMode] = useState('login')
   const [language, setLanguage] = useState('cpp')
   const [code, setCode] = useState(starterCode.cpp)
   const [isSearching, setIsSearching] = useState(false)
   const [isAuthLoading, setIsAuthLoading] = useState(true)
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false)
-  const [authError, setAuthError] = useState('')
+  const [authError, setAuthError] = useState(initialOAuthError ?? '')
   const [authNotice, setAuthNotice] = useState('')
   const [authStatus, setAuthStatus] = useState('')
   const [user, setUser] = useState(null)
@@ -24,6 +27,16 @@ function App() {
   const [timeRemaining, setTimeRemaining] = useState(30 * 60)
 
   useEffect(() => {
+    if (initialOAuthError) {
+      const currentUrl = new URL(window.location.href)
+      currentUrl.searchParams.delete('oauth_error')
+      window.history.replaceState(
+        {},
+        '',
+        `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+      )
+    }
+
     let active = true
     getCurrentUser()
       .then((currentUser) => {
@@ -42,7 +55,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [initialOAuthError])
 
   useEffect(() => {
     if (view !== 'arena' || timeRemaining === 0) return undefined

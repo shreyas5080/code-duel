@@ -1,11 +1,16 @@
 
+import base64
+import hashlib
 import os
+import secrets
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -15,6 +20,12 @@ SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 ACCESS_COOKIE = "code_duel_access"
 REFRESH_COOKIE = "code_duel_refresh"
 COOKIE_SECURE = os.getenv("AUTH_COOKIE_SECURE", "true").lower() == "true"
+OAUTH_CALLBACK_URL = os.getenv(
+    "AUTH_CALLBACK_URL",
+    "http://localhost:8000/api/auth/github/callback",
+)
+OAUTH_FRONTEND_URL = os.getenv("AUTH_FRONTEND_URL", "http://localhost:5173")
+OAUTH_VERIFIER_COOKIE = "code_duel_oauth_verifier"
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -158,6 +169,86 @@ def response_user(payload: dict[str, Any]) -> dict[str, Any]:
         "email": user.get("email"),
         "user_metadata": user.get("user_metadata") or {},
     }
+
+
+def clear_oauth_verifier(response: Response) -> None:
+    response.delete_cookie(
+        OAUTH_VERIFIER_COOKIE,
+        path="/api/auth/github/callback",
+        secure=COOKIE_SECURE,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def oauth_error_redirect(message: str) -> RedirectResponse:
+    error_query = urlencode({"oauth_error": message})
+    redirect_url = f"{OAUTH_FRONTEND_URL.rstrip('/')}/?{error_query}"
+    response = RedirectResponse(redirect_url, status_code=303)
+    clear_oauth_verifier(response)
+    return response
+
+
+@router.get("/github/login")
+async def github_login() -> RedirectResponse:
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication is not configured on the API.",
+        )
+
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).rstrip(b"=").decode("ascii")
+    authorize_params = {
+        "provider": "github",
+        "redirect_to": OAUTH_CALLBACK_URL,
+        "code_challenge": challenge,
+        "code_challenge_method": "s256",
+    }
+    authorize_url = (
+        f"{SUPABASE_URL}/auth/v1/authorize?"
+        f"{urlencode(authorize_params)}"
+    )
+
+    response = RedirectResponse(authorize_url, status_code=302)
+    response.set_cookie(
+        OAUTH_VERIFIER_COOKIE,
+        verifier,
+        max_age=600,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/api/auth/github/callback",
+    )
+    return response
+
+
+@router.get("/github/callback")
+async def github_callback(
+    request: Request,
+    code: str | None = None,
+    error_description: str | None = None,
+) -> RedirectResponse:
+    verifier = request.cookies.get(OAUTH_VERIFIER_COOKIE)
+    if error_description:
+        return oauth_error_redirect(error_description)
+    if not code or not verifier:
+        return oauth_error_redirect("GitHub sign-in could not be completed. Please try again.")
+
+    try:
+        session = await supabase_auth_request(
+            "token?grant_type=pkce",
+            body={"auth_code": code, "code_verifier": verifier},
+        )
+    except HTTPException as error:
+        return oauth_error_redirect(error.detail)
+
+    response = RedirectResponse(f"{OAUTH_FRONTEND_URL.rstrip('/')}/", status_code=303)
+    set_session_cookies(response, session)
+    clear_oauth_verifier(response)
+    return response
 
 
 @router.post("/signup")
