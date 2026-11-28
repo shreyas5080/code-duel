@@ -89,9 +89,13 @@ Requirements: Python 3.10 or later and Node.js/npm.
    SUPABASE_ANON_KEY=your-supabase-anon-or-publishable-key
    AUTH_COOKIE_SECURE=false
    FRONTEND_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+   AUTH_CALLBACK_URL=http://localhost:8000/api/auth/github/callback
+   AUTH_FRONTEND_URL=http://localhost:5173
    ```
 
    Do not use a Supabase service-role key. For local development, keep `AUTH_COOKIE_SECURE=false`; enable secure cookies in HTTPS deployments and set `FRONTEND_ORIGINS` to the deployed frontend origin.
+
+   To enable GitHub sign-in, enable the GitHub provider in Supabase Auth and configure its GitHub OAuth app with the callback URL shown by Supabase. Add the `AUTH_CALLBACK_URL` value to Supabase's allowed redirect URLs. Update both OAuth URL settings for the deployed API and frontend.
 
 3. In a terminal at the repository root, install the backend requirements and start FastAPI:
 
@@ -115,7 +119,8 @@ Requirements: Python 3.10 or later and Node.js/npm.
 ## Current Status / Roadmap
 
 - [x] React lobby, language selector, rank/badge display, arena editor, countdown, and result preview.
-- [x] Supabase Auth proxy routes: `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout`.
+- [x] Supabase Auth routes: `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`, `GET /api/auth/github/login`, and `GET /api/auth/github/callback`.
+- [x] GitHub OAuth through Supabase Auth using PKCE and HttpOnly session cookies.
 - [x] HttpOnly access and refresh cookies handled by the FastAPI auth module.
 - [x] Elo rank, rating-change, and achievement helper functions in `backend/elo.py`.
 - [ ] Connect the lobby to a matchmaking queue.
@@ -123,4 +128,3 @@ Requirements: Python 3.10 or later and Node.js/npm.
 - [ ] Add PostgreSQL models, database configuration, and persistence.
 - [ ] Integrate code execution and correctness / execution-time evaluation.
 - [ ] Apply Elo changes, persist match results, and unlock badges from evaluated matches.
-- [ ] Complete and register the GitHub OAuth flow; its current module is not included by `backend/main.py`.
