@@ -51,6 +51,7 @@ The status labels in this README distinguish implemented application behavior fr
 - FastAPI endpoints that proxy email signup/login/session/logout to Supabase Auth.
 - GitHub sign-in via Supabase Auth OAuth, with PKCE and HttpOnly session cookies.
 - Elo rank, rating-change, and achievement helper functions in `backend/services/elo.py`.
+- SQLAlchemy profile schema, PostgreSQL engine/session factory, and an Alembic migration.
 
 ### UI/demo only
 
@@ -62,7 +63,7 @@ The status labels in this README distinguish implemented application behavior fr
 
 - Matchmaking, WebSocket match rooms, real-time opponent status, and server-authoritative timers.
 - Code compilation/execution, test-case evaluation, and measured execution or I/O time.
-- Database models, migrations, player profiles, persisted ratings, and match history. A SQLAlchemy engine is defined in a module that is not imported by the API; the model file is empty and routes do not perform database operations.
+- Profile schema and migration are defined, but the auth routes do not create or update profiles. Player ratings, match history, and other application data are not persisted yet.
 - Redis queue/state integration. Redis is a backend dependency only.
 
 ## Architecture
@@ -73,8 +74,9 @@ Browser (React + Vite)
   └── GitHub sign-in ──> FastAPI OAuth start/callback ──> Supabase Auth
                                └── HttpOnly access/refresh cookies
 
-SQLAlchemy engine setup exists in `backend/database/session.py`, but the API does
-not import it or read/write PostgreSQL data.
+The SQLAlchemy engine and session factory are defined in
+`backend/database/session.py`. Alembic manages the `profiles` schema; current
+API routes do not yet read or write profile records.
 ```
 
 ### Request flow
@@ -93,8 +95,9 @@ not import it or read/write PostgreSQL data.
 | Editor | `@monaco-editor/react` | In-browser editor in the demo arena |
 | API | FastAPI, Uvicorn | HTTP API and authentication proxy |
 | Auth | Supabase Auth | Email/password and GitHub OAuth provider |
-| Database configuration | SQLAlchemy, PostgreSQL driver | An engine is defined in `backend/database/session.py`; it is not imported by the API and persistence is not wired |
-| Additional backend dependencies | Redis, Alembic | Listed in `backend/requirements.txt`; queue integration and migrations are not implemented |
+| Database | SQLAlchemy, PostgreSQL driver | PostgreSQL engine/session factory and `profiles` ORM model |
+| Schema migrations | Alembic | Initial profile migration in `backend/migrations/versions/` |
+| Additional backend dependencies | Redis | Listed in `backend/requirements.txt`; queue integration is not implemented |
 | Styling | CSS | Project styles in `frontend/src/index.css` and `frontend/src/App.css` |
 
 Tailwind CSS and OnlineCompiler.io are not installed or integrated.
@@ -110,13 +113,22 @@ Tailwind CSS and OnlineCompiler.io are not installed or integrated.
 │   ├── auth/
 │   │   ├── github_oauth.py
 │   │   └── supa_auth.py
+│   ├── alembic.ini
 │   ├── core/
 │   │   └── config.py
 │   ├── database/
 │   │   ├── model.py
-│   │   └── session.py
+│   │   ├── session.py
+│   │   └── url.py
+│   ├── migrations/
+│   │   ├── versions/
+│   │   │   └── 0001_create_profiles.py
+│   │   ├── env.py
+│   │   └── script.py.mako
 │   ├── services/
 │   │   └── elo.py
+│   ├── tests/
+│   │   └── test_database.py
 │   ├── main.py
 │   └── requirements.txt
 └── frontend/
@@ -161,7 +173,7 @@ Generated files such as virtual environments, `node_modules`, build output, and 
 
 - Python 3.10 or later.
 - Node.js and npm.
-- A Supabase project for auth. A `DATABASE_URL` value is required by backend settings, but the API does not currently connect to the database.
+- A Supabase project for auth and a PostgreSQL database (Supabase PostgreSQL is supported through `DATABASE_URL`).
 
 ### 1. Configure environment variables
 
@@ -172,7 +184,7 @@ Copy-Item .env.example .env
 Copy-Item frontend\.env.example frontend\.env
 ```
 
-Edit `.env` and set the real Supabase URL/key, PostgreSQL connection string, and a generated `SECRET_KEY`. See [Configuration](#configuration).
+Edit `.env` and set the real Supabase URL/key, PostgreSQL connection string, and a generated `SECRET_KEY`. Use the direct or session-pooler connection string from your Supabase project's database settings. URL-encode special characters in the database password. See [Configuration](#configuration).
 
 ### 2. Install and start the API
 
@@ -182,10 +194,11 @@ Run these commands from the repository root:
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r backend\requirements.txt
+python -m alembic -c backend\alembic.ini upgrade head
 python -m uvicorn main:app --app-dir backend --reload
 ```
 
-The API listens on `http://127.0.0.1:8000`. Interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
+The Alembic command creates the `profiles` table and migration-version table. It is safe to rerun after it succeeds. The API listens on `http://127.0.0.1:8000`; interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
 
 ### 3. Install and start the frontend
 
@@ -201,15 +214,15 @@ Open the URL printed by Vite (by default, `http://localhost:5173`). The frontend
 
 ## Configuration
 
-The backend settings are loaded from the repository-root `.env` by `backend/core/config.py`. The `Settings` model currently requires `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `SECRET_KEY` at startup. `DATABASE_URL` is validated as a setting, but the database engine module is not imported by the API startup path.
+The backend settings are loaded from the repository-root `.env` by `backend/core/config.py`. API startup requires `DATABASE_URL`, `SUPABASE_URL`, and `SUPABASE_ANON_KEY`. Alembic reads `DATABASE_URL` from the same `.env` file.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | SQLAlchemy PostgreSQL connection URL. Example format is in `.env.example`; URL-encode special characters in credentials. |
 | `SUPABASE_URL` | Yes | Supabase project URL used by the auth proxy. |
 | `SUPABASE_ANON_KEY` | Yes | Supabase anon/publishable key used by the auth proxy. Never put a service-role key here. |
-| `SECRET_KEY` | Yes | Required by current settings. Generate a unique local/deployment value; do not commit it. |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Yes by current settings | Required by settings initialization. The active GitHub sign-in endpoints delegate provider auth to Supabase; these values are not used by the registered auth router. |
+| `SECRET_KEY` | No | Reserved for future application-managed JWT signing; the active Supabase session flow does not use it. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | No | Reserved for direct GitHub OAuth; the active sign-in flow delegates to Supabase Auth. |
 | `AUTH_COOKIE_SECURE` | No | Set `false` for local HTTP; set `true` behind HTTPS. Defaults to secure cookies. |
 | `FRONTEND_ORIGINS` | No | Comma-separated CORS origins allowed to send credentialed requests. |
 | `AUTH_CALLBACK_URL` | No | Backend callback URL registered as an allowed Supabase redirect. |
@@ -217,6 +230,10 @@ The backend settings are loaded from the repository-root `.env` by `backend/core
 | `VITE_API_BASE_URL` | Frontend | API origin used by browser requests. The example uses `http://localhost:8000`. |
 
 `SUPABASE_SERVICE_ROLE_KEY` and `GITHUB_REDIRECT_URI` are present in the settings model but are not used by the registered auth routes. Keep service-role credentials out of browser configuration and source control.
+
+### Database schema
+
+The initial migration creates `profiles`, with a unique Supabase auth user ID, optional unique username, Elo/rank fields, streak count, achievement JSON, and timestamps. Apply migrations with Alembic; the API does not create tables automatically. The schema is a foundation only: signup, login, and OAuth currently do not persist a profile.
 
 ### GitHub provider setup
 
@@ -249,7 +266,13 @@ npm run lint
 npm run build
 ```
 
-The frontend package currently defines lint, build, dev, and preview scripts; it does not define a test script. No backend automated test suite is currently present.
+Run the backend database model tests from the repository root:
+
+```powershell
+python -m unittest discover -s backend\tests
+```
+
+These tests use an in-memory SQLite database and do not require Supabase credentials or a running PostgreSQL server. The frontend package defines lint, build, dev, and preview scripts; it does not define a frontend test script.
 
 ## Security notes
 

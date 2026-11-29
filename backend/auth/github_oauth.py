@@ -124,8 +124,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         "rank_title": profile.rank_title,
         "custom_title": profile.custom_title,
         "streak_days": profile.streak_days,
-        "achievements": profile.achievements or [],
-    }
+        "achievements": profile.achievements or [], 
+    } 
 
 
 @router.post("/logout")
