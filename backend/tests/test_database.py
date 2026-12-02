@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from backend.database.model import Base, Profile
+from backend.database.models import Base, Profile
 from backend.database.url import normalize_database_url
 
 
