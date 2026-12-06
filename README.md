@@ -117,7 +117,7 @@ Tailwind CSS and OnlineCompiler.io are not installed or integrated.
 │   ├── core/
 │   │   └── config.py
 │   ├── database/
-│   │   ├── model.py
+│   │   ├── models.py
 │   │   ├── session.py
 │   │   └── url.py
 │   ├── migrations/

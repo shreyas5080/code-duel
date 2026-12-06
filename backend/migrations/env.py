@@ -6,7 +6,7 @@ from alembic import context
 from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
-from database.model import Base
+from backend.database.models import Base
 from database.url import normalize_database_url
 
 config = context.config
