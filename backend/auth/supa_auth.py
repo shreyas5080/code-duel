@@ -9,9 +9,14 @@ from urllib.parse import urlencode
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response,Depends
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
+
+from sqlalchemy.orm import Session 
+from sqlalchemy import UUID
+from database.session import get_db
+from database.models import Users
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -252,7 +257,7 @@ async def github_callback(
 
 
 @router.post("/signup")
-async def signup(credentials: SignupCredentials, response: Response) -> dict[str, Any]:
+async def signup(credentials: SignupCredentials, response: Response, db : Session = Depends(get_db)) -> dict[str, Any]:
     body: dict[str, Any] = {
         "email": credentials.email,
         "password": credentials.password,
@@ -261,6 +266,20 @@ async def signup(credentials: SignupCredentials, response: Response) -> dict[str
         body["data"] = {"username": credentials.username}
 
     payload = await supabase_auth_request("signup", body=body)
+
+    user = payload.get("user", payload)
+    user_id = user.get("id") 
+    is_exists = db.query(Users).filter(Users.auth_user_id == UUID(str(user_id))).first
+
+    if is_exists is None:
+        new_user = Users(
+            auth_user_id = UUID(str(user_id))
+            username = credentials.username
+        )
+        db.add(new_user)
+        db.commit()
+   
+
     session = payload.get("session")
     if not isinstance(session, dict):
         session = payload
