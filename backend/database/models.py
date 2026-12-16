@@ -10,8 +10,8 @@ class Base(DeclarativeBase):
     pass
 
 
-class Profile(Base):
-    __tablename__ = "profiles"
+class Users(Base):
+    __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("elo >= 0", name="ck_profiles_elo_nonnegative"),
         CheckConstraint("streak_days >= 0", name="ck_profiles_streak_nonnegative"),
