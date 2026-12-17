@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 
 from sqlalchemy.orm import Session 
-from sqlalchemy import UUID
+from uuid import UUID
 from database.session import get_db
 from database.models import Users
 
@@ -235,6 +235,7 @@ async def github_callback(
     request: Request,
     code: str | None = None,
     error_description: str | None = None,
+    db: Session = Depends(get_db)
 ) -> RedirectResponse:
     verifier = request.cookies.get(OAUTH_VERIFIER_COOKIE)
     if error_description:
@@ -249,6 +250,21 @@ async def github_callback(
         )
     except HTTPException as error:
         return oauth_error_redirect(error.detail)
+    user = session.get("user", session)
+    user_id = user.get("id") if isinstance(user, dict) else None
+    if user_id:
+        auth_uuid = UUID(str(user_id))
+        is_exists = db.query(Users).filter(Users.auth_user_id == auth_uuid).first()
+        if is_exists is None:
+            metadata = user.get("user_metadata") or {}
+            username = (
+                metadata.get("user_name")
+                or metadata.get("preferred_username")
+                or metadata.get("username")
+            )
+            new_user = Users(auth_user_id=auth_uuid, username=username)
+            db.add(new_user)
+            db.commit()
 
     response = RedirectResponse(f"{OAUTH_FRONTEND_URL.rstrip('/')}/", status_code=303)
     set_session_cookies(response, session)
@@ -269,11 +285,11 @@ async def signup(credentials: SignupCredentials, response: Response, db : Sessio
 
     user = payload.get("user", payload)
     user_id = user.get("id") 
-    is_exists = db.query(Users).filter(Users.auth_user_id == UUID(str(user_id))).first
+    is_exists = db.query(Users).filter(Users.auth_user_id == UUID(str(user_id))).first()
 
     if is_exists is None:
         new_user = Users(
-            auth_user_id = UUID(str(user_id))
+            auth_user_id = UUID(str(user_id)),
             username = credentials.username
         )
         db.add(new_user)
