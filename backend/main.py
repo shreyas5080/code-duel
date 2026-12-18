@@ -1,3 +1,5 @@
+#  Main module in code duel
+
 import os
 
 from fastapi import FastAPI
