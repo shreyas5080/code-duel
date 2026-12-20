@@ -17,7 +17,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.create_table(
-        "profiles",
+        "users",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("auth_user_id", sa.Uuid(), nullable=False),
         sa.Column("username", sa.String(length=32), nullable=True),
@@ -52,4 +52,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("profiles")
+    op.drop_table("users")

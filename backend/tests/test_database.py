@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from backend.database.models import Base, Profile
+from backend.database.models import Base, Users
 from backend.database.url import normalize_database_url
 
 
@@ -22,11 +22,11 @@ class ProfileModelTests(unittest.TestCase):
 
     def test_profile_defaults_and_auth_identity(self) -> None:
         auth_user_id = uuid4()
-        profile = Profile(auth_user_id=auth_user_id, username="coder")
-        self.session.add(profile)
+        user = Users(auth_user_id=auth_user_id, username="coder")
+        self.session.add(user)
         self.session.commit()
 
-        stored_profile = self.session.get(Profile, profile.id)
+        stored_profile = self.session.get(user, user.id)
         self.assertIsNotNone(stored_profile)
         self.assertEqual(stored_profile.auth_user_id, auth_user_id)
         self.assertEqual(stored_profile.elo, 800)
