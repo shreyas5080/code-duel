@@ -18,6 +18,7 @@
   <a href="https://supabase.com/"><img alt="Supabase" src="https://img.shields.io/badge/Supabase-Auth%20integration-3ecf8e?logo=supabase&logoColor=white"></a>
   <a href="https://www.postgresql.org/"><img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-SQLAlchemy%20URL-4169e1?logo=postgresql&logoColor=white"></a>
   <a href="https://microsoft.github.io/monaco-editor/"><img alt="Monaco Editor" src="https://img.shields.io/badge/Monaco-Editor-007acc?logo=visualstudiocode&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
 </p>
 
 ---
@@ -35,10 +36,11 @@
 - [Development and validation](#development-and-validation)
 - [Security notes](#security-notes)
 - [Roadmap](#roadmap)
+- [License](#license)
 
 ## Project status
 
-Code Duel Arena is an early-stage prototype. The lobby, auth screens, Monaco-based demo arena, and result preview are implemented. The matchmaking, live duel, code judging, and persistent player/match systems are not connected yet.
+Code Duel Arena is an early-stage prototype. The lobby, auth screens, Supabase-backed auth proxy (with initial `users` record creation on signup and GitHub OAuth callback), Monaco-based demo arena, and result preview are implemented. Matchmaking, live duels, code judging, and persistent rating/match systems are not connected yet.
 
 The status labels in this README distinguish implemented application behavior from UI previews, helper functions, and infrastructure that is only configured or listed as a dependency.
 
@@ -50,8 +52,9 @@ The status labels in this README distinguish implemented application behavior fr
 - Monaco Editor arena preview with starter code, a local 30-minute countdown, sample problem, and result modal.
 - FastAPI endpoints that proxy email signup/login/session/logout to Supabase Auth.
 - GitHub sign-in via Supabase Auth OAuth, with PKCE and HttpOnly session cookies.
-- Elo rank, rating-change, and achievement helper functions in `backend/services/elo.py`.
-- SQLAlchemy profile schema, PostgreSQL engine/session factory, and an Alembic migration.
+- Automatic `users` row creation in PostgreSQL (if not already present for `auth_user_id`) on email signup and GitHub OAuth callback.
+- Elo rank, rating-change, and achievement helper functions in `backend/services/elo.py` (not yet called by API routes).
+- SQLAlchemy `Users` model (`users` table), PostgreSQL engine/session factory, URL normalization helper, `backend/database/init_db.py` table-creation script, and an initial Alembic migration (`0001_create_profiles.py`, still targeting the older `profiles` table name).
 
 ### UI/demo only
 
@@ -63,7 +66,7 @@ The status labels in this README distinguish implemented application behavior fr
 
 - Matchmaking, WebSocket match rooms, real-time opponent status, and server-authoritative timers.
 - Code compilation/execution, test-case evaluation, and measured execution or I/O time.
-- Profile schema and migration are defined, but the auth routes do not create or update profiles. Player ratings, match history, and other application data are not persisted yet.
+- Reading or updating `users` records from `POST /api/auth/login` or `GET /api/auth/me`, and persisting player ratings, streaks, achievements, or match history.
 - Redis queue/state integration. Redis is a backend dependency only.
 
 ## Architecture
@@ -72,11 +75,9 @@ The status labels in this README distinguish implemented application behavior fr
 Browser (React + Vite)
   ├── Email/password ──> FastAPI /api/auth/* ──> Supabase Auth
   └── GitHub sign-in ──> FastAPI OAuth start/callback ──> Supabase Auth
-                               └── HttpOnly access/refresh cookies
-
-The SQLAlchemy engine and session factory are defined in
-`backend/database/session.py`. Alembic manages the `profiles` schema; current
-API routes do not yet read or write profile records.
+                               ├── HttpOnly access/refresh cookies
+                               └── PostgreSQL (`users` table via SQLAlchemy
+                                   on signup and GitHub OAuth callback)
 ```
 
 ### Request flow
@@ -84,7 +85,8 @@ API routes do not yet read or write profile records.
 1. The frontend sends email/password requests to FastAPI with browser credentials enabled.
 2. FastAPI forwards auth requests to Supabase Auth using the project's anon/publishable key.
 3. OAuth uses a backend-generated PKCE verifier stored in a short-lived HttpOnly cookie. The callback exchanges the code with Supabase Auth and sets the normal session cookies.
-4. `GET /api/auth/me` validates the access token and can refresh the session from the refresh-token cookie.
+4. `POST /api/auth/signup` and `GET /api/auth/github/callback` query PostgreSQL via `get_db` and insert a `Users` row into `users` if no record exists for the Supabase `auth_user_id`.
+5. `GET /api/auth/me` validates the access token with Supabase Auth and can refresh the session from the refresh-token cookie; neither `me` nor `login` queries `users` yet.
 
 ## Technology
 
@@ -95,9 +97,9 @@ API routes do not yet read or write profile records.
 | Editor | `@monaco-editor/react` | In-browser editor in the demo arena |
 | API | FastAPI, Uvicorn | HTTP API and authentication proxy |
 | Auth | Supabase Auth | Email/password and GitHub OAuth provider |
-| Database | SQLAlchemy, PostgreSQL driver | PostgreSQL engine/session factory and `profiles` ORM model |
-| Schema migrations | Alembic | Initial profile migration in `backend/migrations/versions/` |
-| Additional backend dependencies | Redis | Listed in `backend/requirements.txt`; queue integration is not implemented |
+| Database | SQLAlchemy, `psycopg2-binary` | PostgreSQL engine/session factory, `Users` ORM model (`users` table), and user creation on signup/OAuth |
+| Schema migrations | Alembic | Initial migration in `backend/migrations/versions/0001_create_profiles.py` (still defines the older `profiles` table name) |
+| Additional dependencies | Redis, PyJWT, `@supabase/supabase-js` | Listed in `backend/requirements.txt` or `frontend/package.json`; not imported by current application code |
 | Styling | CSS | Project styles in `frontend/src/index.css` and `frontend/src/App.css` |
 
 Tailwind CSS and OnlineCompiler.io are not installed or integrated.
@@ -108,15 +110,17 @@ Tailwind CSS and OnlineCompiler.io are not installed or integrated.
 .
 ├── .env.example
 ├── .gitignore
+├── LICENSE
 ├── README.md
 ├── backend/
 │   ├── auth/
-│   │   ├── github_oauth.py
 │   │   └── supa_auth.py
 │   ├── alembic.ini
 │   ├── core/
+│   │   ├── __init__.py
 │   │   └── config.py
 │   ├── database/
+│   │   ├── init_db.py
 │   │   ├── models.py
 │   │   ├── session.py
 │   │   └── url.py
@@ -133,6 +137,8 @@ Tailwind CSS and OnlineCompiler.io are not installed or integrated.
 │   └── requirements.txt
 └── frontend/
     ├── .env.example
+    ├── .gitignore
+    ├── README.md
     ├── eslint.config.js
     ├── index.html
     ├── package.json
@@ -194,11 +200,17 @@ Run these commands from the repository root:
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r backend\requirements.txt
-python -m alembic -c backend\alembic.ini upgrade head
+Push-Location backend
+python -m database.init_db
+Pop-Location
 python -m uvicorn main:app --app-dir backend --reload
 ```
 
-The Alembic command creates the `profiles` table and migration-version table. It is safe to rerun after it succeeds. The API listens on `http://127.0.0.1:8000`; interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
+`python -m database.init_db` runs `Base.metadata.create_all(bind=engine)` and creates the `users` table expected by the `Users` ORM model and auth routes. It is safe to rerun after it succeeds. (Run it from `backend/` so `database.*` imports resolve.)
+
+> **Note:** The Alembic revision `backend/migrations/versions/0001_create_profiles.py` still creates the older `profiles` table name rather than `users`, so running `python -m alembic -c backend\alembic.ini upgrade head` alone will not create the `users` table used by signup and GitHub OAuth.
+
+The API listens on `http://127.0.0.1:8000`; interactive OpenAPI docs are available at `http://127.0.0.1:8000/docs`.
 
 ### 3. Install and start the frontend
 
@@ -214,7 +226,7 @@ Open the URL printed by Vite (by default, `http://localhost:5173`). The frontend
 
 ## Configuration
 
-The backend settings are loaded from the repository-root `.env` by `backend/core/config.py`. API startup requires `DATABASE_URL`, `SUPABASE_URL`, and `SUPABASE_ANON_KEY`. Alembic reads `DATABASE_URL` from the same `.env` file.
+The backend settings are loaded from the repository-root `.env` by `backend/core/config.py`. API startup requires `DATABASE_URL`, `SUPABASE_URL`, and `SUPABASE_ANON_KEY`. `DATABASE_URL` is normalized to `postgresql+psycopg2` by `backend/database/url.py` and used at runtime by signup and GitHub OAuth callback, as well as by `init_db.py` and Alembic. `AUTH_COOKIE_SECURE`, `FRONTEND_ORIGINS`, `AUTH_CALLBACK_URL`, and `AUTH_FRONTEND_URL` are read directly via `os.getenv` in `backend/main.py` and `backend/auth/supa_auth.py`.
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
@@ -233,7 +245,11 @@ The backend settings are loaded from the repository-root `.env` by `backend/core
 
 ### Database schema
 
-The initial migration creates `profiles`, with a unique Supabase auth user ID, optional unique username, Elo/rank fields, streak count, achievement JSON, and timestamps. Apply migrations with Alembic; the API does not create tables automatically. The schema is a foundation only: signup, login, and OAuth currently do not persist a profile.
+`backend/database/models.py` defines the `Users` ORM model mapped to the `users` table, with a unique Supabase `auth_user_id`, optional unique `username`, `elo` (default `800`), `rank_title` (default `'Class C'`), `custom_title`, `streak_days` (default `0`), `achievements` JSON list (default `[]`), and `created_at`/`updated_at` timestamps. Check constraints enforce `elo >= 0` and `streak_days >= 0` (the constraint names still carry the legacy `ck_profiles_*` prefix).
+
+- `POST /api/auth/signup` and `GET /api/auth/github/callback` insert a row into `users` if no record exists for the Supabase `auth_user_id`.
+- `POST /api/auth/login` and `GET /api/auth/me` do not query or update `users` yet, and ratings, streaks, and achievements are not updated by any route.
+- **Current mismatch:** `backend/database/init_db.py` creates `users` via `Base.metadata.create_all(bind=engine)`, while `backend/migrations/versions/0001_create_profiles.py` still creates the older `profiles` table name. Align the migration before relying on Alembic alone.
 
 ### GitHub provider setup
 
@@ -248,14 +264,14 @@ All routes are registered under `/api/auth`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/auth/signup` | Create an email/password account; accepts `email`, `password`, and optional `username`. |
+| `POST` | `/api/auth/signup` | Create an email/password account (accepts `email`, `password`, and optional `username`) and insert a `users` row if one does not exist. |
 | `POST` | `/api/auth/login` | Sign in with `email` and `password`. |
 | `GET` | `/api/auth/me` | Return the current user or refresh an expired access token. |
 | `POST` | `/api/auth/logout` | Revoke the Supabase session and clear cookies; returns `204` on success. |
 | `GET` | `/api/auth/github/login` | Start Supabase GitHub OAuth using PKCE. |
-| `GET` | `/api/auth/github/callback` | Exchange the OAuth code, set session cookies, and redirect to the frontend. |
+| `GET` | `/api/auth/github/callback` | Exchange the OAuth code, insert a `users` row if one does not exist (using `user_name`, `preferred_username`, or `username` from GitHub metadata), set session cookies, and redirect to the frontend. |
 
-The browser uses `credentials: "include"`. Access and refresh tokens are stored in HttpOnly cookies rather than returned to frontend JavaScript.
+The browser uses `credentials: "include"`. Access and refresh tokens are stored in HttpOnly cookies rather than returned to frontend JavaScript. Both `signup` and `github/callback` require a reachable PostgreSQL database with the `users` table created; neither endpoint currently handles unique-username conflicts gracefully, and `signup` assumes the Supabase response includes a user `id`.
 
 ## Development and validation
 
@@ -272,7 +288,7 @@ Run the backend database model tests from the repository root:
 python -m unittest discover -s backend\tests
 ```
 
-These tests use an in-memory SQLite database and do not require Supabase credentials or a running PostgreSQL server. The frontend package defines lint, build, dev, and preview scripts; it does not define a frontend test script.
+These tests use an in-memory SQLite database and do not require Supabase credentials or a running PostgreSQL server. **Current status:** this command currently fails with `ImportError` because `backend/tests/test_database.py` still imports `Profile` instead of `Users` from `backend.database.models`. The frontend package defines lint, build, dev, and preview scripts; it does not define a frontend test script.
 
 ## Security notes
 
@@ -284,9 +300,15 @@ These tests use an in-memory SQLite database and do not require Supabase credent
 
 ## Roadmap
 
+- [ ] Align the Alembic migration (`0001_create_profiles.py`) and `backend/tests/test_database.py` with the `Users` model / `users` table, and handle duplicate usernames and missing user IDs on signup/OAuth.
+- [ ] Return persisted `users` fields (username, Elo, rank, streak, achievements) from `/api/auth/login` and `/api/auth/me`.
 - [ ] Implement a real matchmaking queue and opponent matching.
 - [ ] Add WebSocket match rooms and authoritative duel lifecycle/timing.
-- [ ] Add persistent player/problem/match models and migrations.
+- [ ] Add persistent problem and match models and migrations.
 - [ ] Connect submissions to a sandboxed code execution and judging service.
 - [ ] Calculate results, Elo changes, and achievements from evaluated matches.
-- [ ] Add automated backend tests and frontend behavior tests.
+- [ ] Add automated backend API tests and frontend behavior tests.
+
+## License
+
+Licensed under the [MIT License](LICENSE) — Copyright (c) 2026 SHREYAS.
