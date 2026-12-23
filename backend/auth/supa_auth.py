@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request, Response,Depends
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session 
 from uuid import UUID
 from database.session import get_db
@@ -162,17 +163,75 @@ def clear_session_cookies(response: Response) -> None:
     response.delete_cookie(REFRESH_COOKIE, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax")
 
 
-def response_user(payload: dict[str, Any]) -> dict[str, Any]:
+def get_or_create_profile(
+    db: Session | None,
+    payload: dict[str, Any],
+    username: str | None = None,
+) -> Users | None:
+    user = payload.get("user", payload)
+    if not isinstance(user, dict) or db is None:
+        return None
+
+    user_id = user.get("id")
+    if not isinstance(user_id, str):
+        return None
+
+    try:
+        auth_uuid = UUID(user_id)
+    except (ValueError, AttributeError):
+        return None
+
+    profile = db.query(Users).filter(Users.auth_user_id == auth_uuid).first()
+    if profile is not None:
+        return profile
+
+    if username is None:
+        metadata = user.get("user_metadata") or {}
+        if isinstance(metadata, dict):
+            username = (
+                metadata.get("user_name")
+                or metadata.get("preferred_username")
+                or metadata.get("username")
+            )
+    if not isinstance(username, str):
+        username = None
+    else:
+        username = username.strip()[:32] or None
+
+    profile = Users(auth_user_id=auth_uuid, username=username)
+    db.add(profile)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        profile = db.query(Users).filter(Users.auth_user_id == auth_uuid).first()
+        if profile is None:
+            profile = Users(auth_user_id=auth_uuid)
+            db.add(profile)
+            db.commit()
+    db.refresh(profile)
+    return profile
+
+
+def response_user(payload: dict[str, Any], db: Session | None = None) -> dict[str, Any]:
     user = payload.get("user", payload)
     if not isinstance(user, dict):
         raise HTTPException(
             status_code=502,
             detail="Authentication service returned an invalid user.",
         )
+    profile = get_or_create_profile(db, payload)
+    metadata = user.get("user_metadata") or {}
     return {
         "id": user.get("id"),
         "email": user.get("email"),
-        "user_metadata": user.get("user_metadata") or {},
+        "user_metadata": metadata,
+        "username": profile.username if profile else metadata.get("username"),
+        "elo": profile.elo if profile else 800,
+        "rank_title": profile.rank_title if profile else "Class C",
+        "custom_title": profile.custom_title if profile else None,
+        "streak_days": profile.streak_days if profile else 0,
+        "achievements": profile.achievements if profile else [],
     }
 
 
@@ -250,21 +309,7 @@ async def github_callback(
         )
     except HTTPException as error:
         return oauth_error_redirect(error.detail)
-    user = session.get("user", session)
-    user_id = user.get("id") if isinstance(user, dict) else None
-    if user_id:
-        auth_uuid = UUID(str(user_id))
-        is_exists = db.query(Users).filter(Users.auth_user_id == auth_uuid).first()
-        if is_exists is None:
-            metadata = user.get("user_metadata") or {}
-            username = (
-                metadata.get("user_name")
-                or metadata.get("preferred_username")
-                or metadata.get("username")
-            )
-            new_user = Users(auth_user_id=auth_uuid, username=username)
-            db.add(new_user)
-            db.commit()
+    get_or_create_profile(db, session)
 
     response = RedirectResponse(f"{OAUTH_FRONTEND_URL.rstrip('/')}/", status_code=303)
     set_session_cookies(response, session)
@@ -282,18 +327,7 @@ async def signup(credentials: SignupCredentials, response: Response, db : Sessio
         body["data"] = {"username": credentials.username}
 
     payload = await supabase_auth_request("signup", body=body)
-
-    user = payload.get("user", payload)
-    user_id = user.get("id") 
-    is_exists = db.query(Users).filter(Users.auth_user_id == UUID(str(user_id))).first()
-
-    if is_exists is None:
-        new_user = Users(
-            auth_user_id = UUID(str(user_id)),
-            username = credentials.username
-        )
-        db.add(new_user)
-        db.commit()
+    get_or_create_profile(db, payload, credentials.username)
    
 
     session = payload.get("session")
@@ -304,23 +338,31 @@ async def signup(credentials: SignupCredentials, response: Response, db : Sessio
         set_session_cookies(response, session)
 
     return {
-        "user": response_user(payload),
+        "user": response_user(payload, db),
         "email_confirmation_required": not has_session,
     }
 
 
 @router.post("/login")
-async def login(credentials: AuthCredentials, response: Response) -> dict[str, Any]:
+async def login(
+    credentials: AuthCredentials,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     payload = await supabase_auth_request(
         "token?grant_type=password",
         body={"email": credentials.email, "password": credentials.password},
     )
     set_session_cookies(response, payload)
-    return {"user": response_user(payload)}
+    return {"user": response_user(payload, db)}
 
 
 @router.get("/me")
-async def current_user(request: Request, response: Response) -> dict[str, Any]:
+async def current_user(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     access_token = request.cookies.get(ACCESS_COOKIE)
     refresh_token = request.cookies.get(REFRESH_COOKIE)
     if not access_token and not refresh_token:
@@ -333,7 +375,7 @@ async def current_user(request: Request, response: Response) -> dict[str, Any]:
                 access_token=access_token,
                 method="GET",
             )
-            return {"user": response_user(user_payload)}
+            return {"user": response_user(user_payload, db)}
         except HTTPException as error:
             if error.status_code != 401:
                 raise
@@ -355,7 +397,7 @@ async def current_user(request: Request, response: Response) -> dict[str, Any]:
         return {"detail": "Not authenticated."}
 
     set_session_cookies(response, refreshed)
-    return {"user": response_user(refreshed)}
+    return {"user": response_user(refreshed, db)}
 
 
 @router.post("/logout", status_code=204)
