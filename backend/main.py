@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from core.config import settings
 
 from auth.supa_auth import router as auth_router
+from api.routes.submission import router as submit_router
  
 
 FRONTEND_ORIGINS = [
@@ -27,3 +28,4 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.include_router(auth_router)
+app.include_router(submit_router)

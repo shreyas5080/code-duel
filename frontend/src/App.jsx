@@ -108,8 +108,8 @@ function App() {
   }
   async function handleRun() {
     try {
-      const response = await fetch("http;//localhost:8000/code", {
-        method: POST,
+      const response = await fetch("http://localhost:8000/submission/run", {
+        method: 'POST',
         headers: {
           "Content-Type": "application/json",
         },
