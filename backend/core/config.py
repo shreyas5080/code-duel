@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str
     SUPABASE_SERVICE_ROLE_KEY: str | None = None
 
+    ONLINECOMPILER_API_URL: str = "https://api.onlinecompiler.io"
+    ONLINECOMPILER_API_KEY: str | None = None 
+    ONLINECOMPILER_TIMEOUT_SECONDS: float = 30.0
+
     GITHUB_CLIENT_ID: str | None = None
     GITHUB_CLIENT_SECRET: str | None = None
     GITHUB_REDIRECT_URI: str = "http://localhost:8000/auth/github/callback"

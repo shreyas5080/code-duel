@@ -106,6 +106,27 @@ function App() {
       setIsSubmittingAuth(false)
     }
   }
+  async function handleRun() {
+    try {
+      const response = await fetch("http;//localhost:8000/code", {
+        method: POST,
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          code,
+          language,
+          problem_id: 1,
+        }),
+      });
+      const result = await response.json();
+
+      console.log(result);
+    }
+    catch (error) {
+      console.log(error);
+    }
+  }
 
   async function onSignOut() {
     try {
@@ -173,7 +194,7 @@ function App() {
             runMessage={runMessage}
             timeRemaining={timeRemaining}
             onCodeChange={setCode}
-            onRunSample={() => setRunMessage('Sample runner is not connected yet.')}
+            onRunSample={handleRun}
             onSubmitCode={() => setView('result')}
           />
           {view === 'result' && (
