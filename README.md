@@ -33,6 +33,7 @@
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [Authentication API](#authentication-api)
+- [Submission API](#submission-api)
 - [Development and validation](#development-and-validation)
 - [Security notes](#security-notes)
 - [Roadmap](#roadmap)
@@ -48,9 +49,10 @@ The status labels in this README distinguish implemented application behavior fr
 
 ### Implemented
 
-- Dark React lobby with C++ 20 / Python 3.14 selection, Elo ladder, and badge names.
+- Dark React lobby with C++23 / Python 3.14 selection, Elo ladder, and badge names.
 - Monaco Editor arena preview with starter code, a local 30-minute countdown, sample problem, and result modal.
 - FastAPI endpoints that proxy email signup/login/session/logout to Supabase Auth.
+- A `POST /submission/run` endpoint that forwards source code to the OnlineCompiler.io run API.
 - GitHub sign-in via Supabase Auth OAuth, with PKCE and HttpOnly session cookies.
 - Automatic `users` row creation in PostgreSQL (if not already present for `auth_user_id`) on email signup and GitHub OAuth callback.
 - Elo rank, rating-change, and achievement helper functions in `backend/services/elo.py` (not yet called by API routes).
@@ -65,7 +67,7 @@ The status labels in this README distinguish implemented application behavior fr
 ### Not implemented
 
 - Matchmaking, WebSocket match rooms, real-time opponent status, and server-authoritative timers.
-- Code compilation/execution, test-case evaluation, and measured execution or I/O time.
+- Persistent problem/submission models, test-case evaluation, and measured execution or I/O time in duel matches.
 - Reading or updating `users` records from `POST /api/auth/login` or `GET /api/auth/me`, and persisting player ratings, streaks, achievements, or match history.
 - Redis queue/state integration. Redis is a backend dependency only.
 
@@ -78,6 +80,7 @@ Browser (React + Vite)
                                ├── HttpOnly access/refresh cookies
                                └── PostgreSQL (`users` table via SQLAlchemy
                                    on signup and GitHub OAuth callback)
+  └── Submission preview ──> FastAPI /submission/run ──> OnlineCompiler.io
 ```
 
 ### Request flow
@@ -87,6 +90,7 @@ Browser (React + Vite)
 3. OAuth uses a backend-generated PKCE verifier stored in a short-lived HttpOnly cookie. The callback exchanges the code with Supabase Auth and sets the normal session cookies.
 4. `POST /api/auth/signup` and `GET /api/auth/github/callback` query PostgreSQL via `get_db` and insert a `Users` row into `users` if no record exists for the Supabase `auth_user_id`.
 5. `GET /api/auth/me` validates the access token with Supabase Auth and can refresh the session from the refresh-token cookie; neither `me` nor `login` queries `users` yet.
+6. `POST /submission/run` accepts a language and source code, maps `cpp` to the `g++-15-cpp23` compiler, and forwards the request to OnlineCompiler.io.
 
 ## Technology
 
@@ -99,10 +103,11 @@ Browser (React + Vite)
 | Auth | Supabase Auth | Email/password and GitHub OAuth provider |
 | Database | SQLAlchemy, `psycopg2-binary` | PostgreSQL engine/session factory, `Users` ORM model (`users` table), and user creation on signup/OAuth |
 | Schema migrations | Alembic | Initial migration in `backend/migrations/versions/0001_create_profiles.py` (still defines the older `profiles` table name) |
-| Additional dependencies | Redis, PyJWT, `@supabase/supabase-js` | Listed in `backend/requirements.txt` or `frontend/package.json`; not imported by current application code |
+| Code execution | httpx, OnlineCompiler.io | `POST /submission/run` forwards source code to the configured synchronous run endpoint |
+| Additional dependencies | Redis, PyJWT, `@supabase/supabase-js` | Listed in `backend/requirements.txt` or `frontend/package.json`; Redis and PyJWT are not used by current application routes |
 | Styling | CSS | Project styles in `frontend/src/index.css` and `frontend/src/App.css` |
 
-Tailwind CSS and OnlineCompiler.io are not installed or integrated.
+Tailwind CSS is not installed or integrated.
 
 ## Repository layout
 
@@ -239,6 +244,9 @@ The backend settings are loaded from the repository-root `.env` by `backend/core
 | `FRONTEND_ORIGINS` | No | Comma-separated CORS origins allowed to send credentialed requests. |
 | `AUTH_CALLBACK_URL` | No | Backend callback URL registered as an allowed Supabase redirect. |
 | `AUTH_FRONTEND_URL` | No | Frontend URL used after OAuth callback. |
+| `ONLINECOMPILER_API_URL` | No | OnlineCompiler.io API base URL. Defaults to `https://api.onlinecompiler.io`. |
+| `ONLINECOMPILER_API_KEY` | Submission runs | Authorization key sent to the OnlineCompiler.io run endpoint. |
+| `ONLINECOMPILER_TIMEOUT_SECONDS` | No | Submission request timeout in seconds. Defaults to `30`. |
 | `VITE_API_BASE_URL` | Frontend | API origin used by browser requests. The example uses `http://localhost:8000`. |
 
 `SUPABASE_SERVICE_ROLE_KEY` and `GITHUB_REDIRECT_URI` are present in the settings model but are not used by the registered auth routes. Keep service-role credentials out of browser configuration and source control.
@@ -273,6 +281,26 @@ All routes are registered under `/api/auth`.
 
 The browser uses `credentials: "include"`. Access and refresh tokens are stored in HttpOnly cookies rather than returned to frontend JavaScript. Both `signup` and `github/callback` require a reachable PostgreSQL database with the `users` table created; neither endpoint currently handles unique-username conflicts gracefully, and `signup` assumes the Supabase response includes a user `id`.
 
+## Submission API
+
+All code submission routes are registered under `/submission`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/submission/run` | Run source code through OnlineCompiler.io. Accepts `problem_id`, `language`, and `code`. |
+
+The request body supports the `cpp` alias, which is translated to `g++-15-cpp23` before the external request:
+
+```json
+{
+  "problem_id": 1,
+  "language": "cpp",
+  "code": "#include <iostream>\nint main() { std::cout << \"Hello\\n\"; }"
+}
+```
+
+The default language is `g++-15-cpp23`. Set `ONLINECOMPILER_API_KEY` to authorize external run requests. This endpoint executes code through the configured third-party compiler service; it does not yet provide persistent submissions or sandboxed test-case judging for duel matches.
+
 ## Development and validation
 
 Run frontend checks from `frontend/`:
@@ -305,7 +333,7 @@ These tests use an in-memory SQLite database and do not require Supabase credent
 - [ ] Implement a real matchmaking queue and opponent matching.
 - [ ] Add WebSocket match rooms and authoritative duel lifecycle/timing.
 - [ ] Add persistent problem and match models and migrations.
-- [ ] Connect submissions to a sandboxed code execution and judging service.
+- [ ] Integrate submission execution into persistent problems and duel match test-case judging.
 - [ ] Calculate results, Elo changes, and achievements from evaluated matches.
 - [ ] Add automated backend API tests and frontend behavior tests.
 
